@@ -165,8 +165,10 @@ export class FormProjection {
     if ('Editable' in changes && typeof changes.Editable === 'boolean') (nodeChanges as Record<string, unknown>).editable = changes.Editable;
     if ('Enabled' in changes && typeof changes.Enabled === 'boolean') (nodeChanges as Record<string, unknown>).enabled = changes.Enabled;
     if ('Caption' in changes && typeof changes.Caption === 'string') (nodeChanges as Record<string, unknown>).caption = changes.Caption;
+    if ('StyleView' in changes) (nodeChanges as Record<string, unknown>).styleView = typeof changes.StyleView === 'number' ? changes.StyleView : undefined;
     if ('StringValue' in changes) (nodeChanges as Record<string, unknown>).stringValue = changes.StringValue == null ? undefined : String(changes.StringValue);
     if ('ObjectValue' in changes) (nodeChanges as Record<string, unknown>).objectValue = changes.ObjectValue;
+    if ('HideValue' in changes && typeof changes.HideValue === 'boolean') (nodeChanges as Record<string, unknown>).hideValue = changes.HideValue;
     if ('Bookmark' in changes && typeof changes.Bookmark === 'string') (nodeChanges as Record<string, unknown>).bookmark = changes.Bookmark;
     // A repeater's current row: `Data.CurrentBookmark` (LogicalControlDataObserver, and
     // LogicalControlSerializer writes it in the repeater's `Data` at build; captured on pages 22

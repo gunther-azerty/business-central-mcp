@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.5.2] - 2026-12-19
+
+### Fixed
+
+- Windows: a call with an `operationId` could answer an internal error after it ran, and leave
+  its ledger entry `sent` (so a retry said `OPERATION_IN_DOUBT`) (#102). The claim removed its
+  temp file right after linking it to the entry; while a virus scanner still held that name,
+  Windows refused the settle's rename over the entry (EPERM) for 10 seconds and more. The claim
+  now keeps the temp name until the entry is settled or released.
+- A card field the page hides (AL `HideValue`) no longer exposes its stored value in the internal
+  field shape (`ControlField.value`) (#103). Tool output was not affected: it already used BC's
+  display string, which is empty for a hidden value.
+- A list cell whose value the page hides (AL `HideValue`) read as the stored value, often "0",
+  because BC sends that value next to the blank text the page shows. It now reads `null`, as on the
+  page. A field that also has BlankZero or BlankNumbers is not covered: BC sends no flag for it,
+  so any hidden value there still shows, not only a zero.
+- `closedPages` of `bc_execute_action` and `bc_respond_dialog` only checked the page the call
+  targeted (or the page behind the dialog). It now also lists every other page whose form BC
+  closed in the call's answer, updates BC pushed during the call included, so a card that a
+  Delete on its list closed no longer vanishes unreported. The targeted page is still listed
+  whenever it is gone. Other pages closed outside the answer (a stale dialog closed during
+  recovery, an update between calls) are not listed.
+- A failed action on a Copilot prompt dialog (for example "Generate") answered `BUSINESS_ERROR`
+  with "BC reported that the action failed, without a message", although the dialog shows the
+  error. BC puts it in the dialog's message area instead of an error dialog; `bc_execute_action`
+  and `bc_respond_dialog` now return that text. A message the AL logged in that area is not taken
+  for the error, and the area is no longer listed as a field (sections, dialog fields, the
+  available fields of `FIELD_NOT_FOUND`).
+- `bc_write_data` with a `bookmark` that is no longer loaded did not answer `INVALID_BOOKMARK`,
+  as 3.4.0 said it would: the call succeeded with every field failed (`allSucceeded: false`) and
+  the refusal repeated as each field's error. A `rowIndex` out of range did the same, and so did
+  an unknown `pageContextId` or `section`. A `rowIndex` or `bookmark` on a section without rows
+  (a card) was ignored, and the field of that name written. Each now fails the call once, before
+  anything is sent: `INVALID_BOOKMARK` with `details.sent: false`, `INVALID_ARGUMENT` for the row
+  targets (for a `rowIndex` out of range the message names the loaded rows, and the section's
+  `newRowBookmark` when it has one), `PAGE_CONTEXT_NOT_FOUND` and `SECTION_NOT_FOUND`. An empty
+  `bookmark` beside a `rowIndex` is ignored; on its own it is refused (`INVALID_ARGUMENT`). REST
+  answers the row-target refusals with `INPUT_VALIDATION_ERROR`. The REST write route answers a locally
+  refused bookmark with `sent: false` and a hint that the page is still open, no longer with the
+  hint that BC ended the session; the REST action and navigate routes get the same.
+
 ## [3.5.1] - 2026-12-14
 
 ### Fixed

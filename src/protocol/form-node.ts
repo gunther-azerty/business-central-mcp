@@ -27,6 +27,8 @@ export interface NodeProperties {
   readonly enabled?: boolean;
   readonly stringValue?: string;
   readonly objectValue?: unknown;
+  /** AL HideValue: StringValue is "" but ObjectValue still holds the stored value (#103). */
+  readonly hideValue?: boolean;
   readonly showCaption?: boolean;
   readonly showMandatory?: boolean;
   readonly mappingHint?: string;
@@ -41,6 +43,13 @@ export interface NodeProperties {
    * Ok 1, Cancel 2, Generate 3, Regenerate 4, Attach 5, Adjust 6 (decompiled `PromptAction`).
    */
   readonly promptAction?: number;
+  /**
+   * The control's StyleView ordinal (wire `StyleView`, LogicalControlSerializer; None 0 omitted):
+   * Standard 1, Attention 5, ... (decompiled `StyleView`). A PromptDialog's message area uses
+   * Attention for an action's error and Standard for a message the AL logged
+   * (PromptDialogMessageHelper.SetMessageText, NavPromptDialog.DisplayCustomMessages).
+   */
+  readonly styleView?: number;
   /**
    * True when the control's `ExpressionProperties` set includes `Visible`.
    * BC emits this marker on group containers (gc) that have a computed Visible
