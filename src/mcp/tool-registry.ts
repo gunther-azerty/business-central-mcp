@@ -13,6 +13,7 @@ import type { ConnectionInfoOperation } from '../operations/connection-info.js';
 import type { RunReportOperation } from '../operations/run-report.js';
 import type { WizardNavigateOperation } from '../operations/wizard-navigate.js';
 import type { LookupOperation } from '../operations/lookup.js';
+import type { LookupSelectOperation } from '../operations/lookup-select.js';
 import type { QueryOperation } from '../operations/query.js';
 import type { UploadFileOperation } from '../operations/upload-file.js';
 import type { GetOperationOperation } from '../operations/get-operation.js';
@@ -34,6 +35,7 @@ import { createToolDefinition as connectionInfoTool } from '../operations/connec
 import { createToolDefinition as runReportTool } from '../operations/run-report.tool.js';
 import { createToolDefinition as wizardNavigateTool } from '../operations/wizard-navigate.tool.js';
 import { createToolDefinition as lookupTool } from '../operations/lookup.tool.js';
+import { createToolDefinition as lookupSelectTool } from '../operations/lookup-select.tool.js';
 import { createToolDefinition as queryTool } from '../operations/query.tool.js';
 import { createToolDefinition as uploadFileTool } from '../operations/upload-file.tool.js';
 import { createToolDefinition as getOperationTool } from '../operations/get-operation.tool.js';
@@ -68,6 +70,12 @@ export interface ToolDefinition {
    */
   sessionIndependent?: boolean;
   /**
+   * For the session-bound tools that still run when a reconnect could not go back to the lost
+   * session's company (every other one is refused with COMPANY_NOT_RESTORED): `runs`, or
+   * `chooses` when its success settles the company.
+   */
+  companyNotRestored?: 'runs' | 'chooses';
+  /**
    * MCP tool annotations (spec 2025-03-26+). Hints only — clients use them to
    * decide when to ask the user before a call. Every tool talks to one closed
    * BC instance, so openWorldHint is always false. destructive/idempotent are
@@ -98,6 +106,7 @@ export interface Operations {
   runReport: RunReportOperation;
   wizardNavigate: WizardNavigateOperation;
   lookup: LookupOperation;
+  lookupSelect: LookupSelectOperation;
   query: QueryOperation;
   uploadFile: UploadFileOperation;
   getOperation: GetOperationOperation;
@@ -123,6 +132,7 @@ export function buildToolRegistry(ops: Operations): ToolDefinition[] {
     runReportTool(ops),
     wizardNavigateTool(ops),
     lookupTool(ops),
+    lookupSelectTool(ops),
     queryTool(ops),
     uploadFileTool(ops),
     getOperationTool(ops),

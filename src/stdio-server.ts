@@ -42,6 +42,7 @@ import { UploadService } from './services/upload-service.js';
 import { UploadFileOperation } from './operations/upload-file.js';
 import { LookupService } from './services/lookup-service.js';
 import { LookupOperation } from './operations/lookup.js';
+import { LookupSelectOperation } from './operations/lookup-select.js';
 import { createQueryOperation } from './operations/query.js';
 import { DataQueryOperation } from './operations/data-query.js';
 import { ApiActionsOperation } from './operations/api-actions.js';
@@ -86,7 +87,7 @@ async function main() {
   const connectionFactory = new ConnectionFactory(uiAuth, config.bc, logger);
   const queryOperation = createQueryOperation(config, apiAuth);
   // The getter runs per call, after sessionManager exists.
-  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.currentSession?.companyName);
+  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.company);
   const dataQueryOperation = new DataQueryOperation(bcMcp.runner);
   const apiActionsOperation = new ApiActionsOperation(bcMcp.runner);
 
@@ -131,9 +132,10 @@ async function main() {
     const downloadService = new DownloadService(httpClient, connectionFactory.httpBaseUrl, config.bc.downloadLimits, logger);
     const uploadService = new UploadService(s, pageContextRepo, httpClient, logger);
 
+    const readData = new ReadDataOperation(dataService, filterService, sortService, pageContextRepo, new AddInScriptScanner(httpClient, connectionFactory.httpBaseUrl, logger));
     const operations: Operations = {
-      openPage: new OpenPageOperation(pageService),
-      readData: new ReadDataOperation(dataService, filterService, sortService, pageContextRepo, new AddInScriptScanner(httpClient, connectionFactory.httpBaseUrl, logger)),
+      openPage: new OpenPageOperation(pageService, { readData, filters: filterService, logger }),
+      readData,
       writeData: new WriteDataOperation(dataService, pageContextRepo),
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),
       closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),
@@ -145,6 +147,7 @@ async function main() {
       runReport: new RunReportOperation(s, pageContextRepo, downloadService),
       wizardNavigate: new WizardNavigateOperation(actionService, pageContextRepo, downloadService),
       lookup: new LookupOperation(lookupService),
+      lookupSelect: new LookupSelectOperation(lookupService, pageContextRepo),
       query: queryOperation,
       uploadFile: new UploadFileOperation(uploadService, pageContextRepo),
       getOperation: new GetOperationOperation(ledger, pageService, () => s.companyName, () => s.modalStackSnapshot().length > 0),

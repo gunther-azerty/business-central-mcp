@@ -209,9 +209,10 @@ export class PageEventRouter {
     // formId; ControlReference.formId (`refFormId`) names the part, and the path
     // is relative to the part's form. Live cronus28: Edit on Sales Order 42 sends
     // formId=root refFormId=lines `server:c[1]/co[N] {Editable:true}`. `server:`
-    // is the part's form-level state, which isHostedPartChange keeps off the host.
+    // is the part's form-level state, which isHostedPartChange keeps off the host; of it the part
+    // keeps its record's Bookmark only.
     if ((event.type === 'PropertyChanged' || event.type === 'AddInCalled') && event.refFormId && event.refFormId !== formId
-        && controlPath !== 'server:' && page.forms.has(event.refFormId)) {
+        && (controlPath !== 'server:' || (event.type === 'PropertyChanged' && 'Bookmark' in event.changes)) && page.forms.has(event.refFormId)) {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
@@ -226,6 +227,14 @@ export class PageEventRouter {
       return { kind: 'ApplyToForm', pcId, formId: event.refFormId };
     }
 
+    // refFormId naming the form itself: the change is that form's own. Without this a FactBox
+    // with a field at the same path took it (below), so the header kept its old value and the
+    // FactBox showed the header's. Live BC Online, Sales Order 42: "Shipment Date"
+    // `server:c[4]/c[3]` read as empty after BC had echoed the new date.
+    if (event.type === 'PropertyChanged' && event.refFormId === formId) {
+      return { kind: 'ApplyToForm', pcId, formId };
+    }
+
     let childRepeaterFormId: string | undefined;
     let factboxFormId: string | undefined;
 
@@ -237,8 +246,8 @@ export class PageEventRouter {
         childRepeaterFormId = childRepeater.formId;
       }
 
-      // Factbox routing: PropertyChanged on the root formId whose controlPath
-      // matches a field in a factbox section's form.
+      // Factbox routing: PropertyChanged on the root formId, naming no owner (no refFormId),
+      // whose controlPath matches a field in a factbox section's form.
       if (event.type === 'PropertyChanged' && formId === page.rootFormId) {
         const factboxForm = findFactboxFormByFieldPath(page, controlPath);
         if (factboxForm) {

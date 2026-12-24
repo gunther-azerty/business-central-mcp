@@ -38,7 +38,7 @@ function promptDialogRepo(withHistory = true): PageContextRepository {
           { t: 'ac', Caption: 'Regenerate', SystemAction: 0, PromptAction: 4 },
           { t: 'ac', Caption: 'Generate', SystemAction: 0, PromptAction: 3 },
         ] },
-        // The history repeater (server:c[4], refreshed in the live reply) makes the header list-shaped.
+        // The history repeater (server:c[4], refreshed in the live reply); it must not make the header list-shaped.
         withHistory ? { t: 'rc', MappingHint: 'PromptHistory', Columns: [] } : { t: 'gc', Children: [] },
         { t: 'ssc', MappingHint: 'PromptMessage' },
       ],
@@ -97,8 +97,8 @@ describe('a failed Generate on a prompt dialog', () => {
     expect(!r.ok && r.error.message).toMatch(/without a message/);
   });
 
-  it('the message area is not listed as a field (a prompt dialog without history: card-shaped)', async () => {
-    const repo = promptDialogRepo(false);
+  it.each([true, false])('the message area is not listed as a field (history: %s)', async withHistory => {
+    const repo = promptDialogRepo(withHistory);
     await run(repo, reply({ reason: 2 }, { StyleView: 5, Caption: 'First error.', Synopsis: TITLE }));
     expect(buildSection(repo.get('pc:prompt')!, 'header')!.fields!.map(f => f.name)).toEqual(['Describe']);
   });
@@ -121,7 +121,7 @@ describe('an answer to a prompt dialog that fails', () => {
   it('bc_respond_dialog reports the message the dialog shows too', async () => {
     const repo = promptDialogRepo();
     const events = reply({ reason: 2 }, { StyleView: 5, Caption: 'Nothing to accept yet.', Synopsis: TITLE });
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [] };
+    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([DIALOG]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: 'pc:prompt', dialogFormId: DIALOG, response: 'cancel' });

@@ -7,7 +7,7 @@ import { createTargetDescriber } from '../../src/operations/target-descriptor.js
 import { OperationLedger, digestInput } from '../../src/mcp/operation-ledger.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { err, ok } from '../../src/core/result.js';
-import { BusinessError } from '../../src/core/errors.js';
+import { BusinessError, RecordNotFoundError } from '../../src/core/errors.js';
 import type { PageService } from '../../src/services/page-service.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -167,6 +167,16 @@ describe('GetOperationOperation', () => {
     expect(r.value.readBack?.fields).toMatchObject({ 'address 2': 'X', 'server:c[0]': 'X' });
   });
 
+  it('reads back the field a bc_lookup_select set (named in field, not fields)', async () => {
+    const target = createTargetDescriber(cardRepo('BMC', 'old'), () => 'CRONUS')({ pageContextId: CARD, field: 'Address 2', bookmark: 'LOOKUP-ROW' });
+    await ledger.claim('ls', 'bc_lookup_select', 'digest', target);
+    await ledger.settle('ls', { status: 'unknown', replaySafe: false });
+    const { op } = opWith(cardRepo('BMC', 'JR'), 'CRONUS', false, CARD);
+    const r = await op.execute({ operationId: 'ls' });
+    if (!r.ok) throw r.error;
+    expect(r.value.readBack?.fields).toEqual({ 'Address 2': 'JR' });
+  });
+
   it('reports a bookmark BC cannot open as RECORD_NOT_OPENED with BC\'s text', async () => {
     // Live cronus28: page 21 on a bookmark of another table answers with an error dialog only,
     // which openPage returns as BusinessError (#105).
@@ -181,13 +191,15 @@ describe('GetOperationOperation', () => {
   });
 
   it('reports a deleted card record instead of reading back the record BC landed on', async () => {
-    // Live cronus29: a fully posted order's bookmark opened the NEXT order, no error.
+    // Live cronus29: a fully posted order's bookmark opened the NEXT order, no error; openPage
+    // closes that page and returns RecordNotFoundError.
     await recordCard('deleted', 'BMC', { 'Address 2': 'X' });
     const { op, pageService } = opWith(cardRepo('BMNEXT', 'other'), 'CRONUS', false, CARD);
+    pageService.openPage.mockResolvedValueOnce(err(new RecordNotFoundError('21', 'BMC')) as never);
     const r = await op.execute({ operationId: 'deleted' });
     expect(r.ok && r.value.readBackError?.code).toBe('RECORD_NOT_OPENED');
     expect(r.ok && r.value.readBack).toBeUndefined();
-    expect(pageService.closePage).toHaveBeenCalled();
+    expect(pageService.closePage).not.toHaveBeenCalled();
   });
 
   it('reads a document target back with its lines, so a posting shows in the evidence', async () => {

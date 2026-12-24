@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
+  `bookmark`, with the same `search`), the way a user picks a row in the field's lookup: BC fills
+  the field from that record. Use it when typing the code with `bc_write_data` does not take.
+  The result reports the field like `bc_write_data` (`status`, `newValue`, `previousValue`) plus
+  the chosen row; a bookmark the lookup has not loaded is refused with `INVALID_BOOKMARK` before
+  any row is chosen. A lookup a dialog keeps open is returned as `lookupOpen` and can be cancelled
+  with `bc_respond_dialog`. `bc_lookup` itself still never changes the field.
 - `bc_open_page` returns `messages: [{ text, type }]`, the AL `Message()` texts the page showed
   while opening, as `bc_execute_action` does (#105). They were dropped.
 - `messages` also on `bc_navigate`, `bc_close_page`, `bc_run_report`, `bc_wizard_navigate` and
@@ -17,23 +24,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_read_data` returns `validationWarnings` when BC rejects a filter value, e.g. "abc" on a
   number column. The rows came back as if the filter had worked.
 - `dialogsOpened` on `bc_open_page`, and on `bc_read_data` when BC asked something.
+- `bc_open_page` takes `filters` and `columns`, so a list opens on the rows and columns you need
+  instead of returning everything first. The result then holds only the header section, without
+  cues, add-in data or record-based captions; the other sections are listed in `otherSections`
+  without content (a FactBox loads for the record BC had selected before the filter). If BC does not take a
+  filter, the page is closed and only the error is returned.
 
 ### Changed
 
+- `bc_read_data` refuses two filters on the same column in one call. BC keeps one filter per
+  column, so the last one won and returned rows the first excluded. Combine them in one value:
+  `1002..1005&1003`.
 - Refusals that send nothing (a bad `reportId`, upload arguments, filter or sort on a section
   without rows, an unknown dialog response) answer `INPUT_VALIDATION_ERROR`, and a disabled wizard
   step `ACTION_DISABLED`. They were `PROTOCOL_ERROR`, which reads as "may have reached BC".
+- `bc_lookup` answers `FIELD_NOT_FOUND` for an unknown field (its names are in
+  `availableFields`, were in `lookupableFields`), and `INPUT_VALIDATION_ERROR` for a field without a
+  lookup or with an AL OnLookup trigger. They were `PROTOCOL_ERROR`, though nothing had been sent.
+- `bc_write_data` no longer reports a write as successful when BC did not take it. Each result has
+  a `status`: `confirmed` (BC reported the value back, formatting aside), `unchanged` (the field
+  already held it), `adjusted` (BC stored another value, e.g. a completed name or a rounded
+  amount), `reverted` (BC put the previous value back: the page's validation refused it without
+  an error), `unconfirmed` (no error and no new value: the field still holds the previous one),
+  `awaitingDialog` (the write, or saving it, opened a dialog; whether the value is kept depends on
+  the answer, and the call's later fields are not sent), `notSaved` (the page holds the value, but BC saves nothing while
+  another field of the same record holds a rejected value) or `notSent` (the value was not sent). `success` and `allSucceeded` are true only for `confirmed`
+  and `unchanged`, and `previousValue` shows what the field held. Before, every write BC did not
+  answer with an error was `success: true`, a write BC answered with the previous value was
+  `success: true, echoed: true`, and an adjusted value counted as success. Numbers, dates, times,
+  options, booleans, GUIDs and Code upper-casing are compared by meaning; a number or date BC
+  could read two ways ("1,000", "1.125", "01-02-2026") is only confirmed when it equals BC's display.
+- On regular pages (card, list, document, worksheet and their parts) BC now saves the record with
+  the last field of a `bc_write_data` call (`AlwaysCommitChange`, as the web client sends when "save
+  values promptly" is on), so the table's OnModify sees all fields of the call. When that
+  last one is or becomes read-only or hidden, BC is asked to save the record itself. Before, a card kept the written values until it closed, so a second
+  page on the same record showed the old values, and a session that ended first lost them. A save
+  error now answers the write itself. Pages that save a row only when you leave it (DelayedInsert), new records not yet
+  inserted, the Notes and Links cards, unbound and temporary-table forms, and dialogs (modal
+  pages, request pages, wizards, whose Cancel still discards) keep BC's save-on-leave behaviour.
+- `bc_write_data` refused a cell as "not editable on this row" when only the row not being selected
+  made it so, e.g. "Type" on every sales line but the current one, new lines included. The row is
+  now selected before the cell is judged.
 
 ### Fixed
 
+- BC Online sign-in window: an account that has both push approval and authenticator codes can now
+  sign in with a code. The push still goes out by itself, but the window ignored a typed code; it
+  now shows a code field next to the number and takes a code at any time, also after the push was
+  denied, could not be sent or got no answer within 90 seconds. A wrong, expired or reused code is asked for again (3 tries) instead
+  of ending the sign-in, a code nobody waits for is refused with a message, and the code request
+  carries the challenge's `SessionId`.
+- BC Online sign-in window: a single failed request while the window waits for the push approval
+  ended the sign-in. It now keeps waiting, and a network error names its cause (`ECONNRESET`).
+- BC Online sign-in window: when Microsoft asks the account to set up a sign-in method (e.g. a
+  passkey), the error says to do or skip that once in a browser. It was "still on Entra
+  (ConvergedProofUpRedirect)".
+- BC Online sign-in window: a push without number matching showed "0" as the number to pick.
+- BC Online sign-in window: when Microsoft sends no push because an earlier request is probably
+  still open (`UserAuthFailedDuplicateRequest`), the window waited 90 seconds for an approval that
+  could not come. It now says so at once and asks for a code, or to try again if the account has
+  only push.
+- A list with FactBoxes opened by `bookmark` ended up on its first row: loading the FactBoxes
+  selected that row. An action without its own `bookmark` (Delete, Edit) then hit the first record,
+  and the FactBoxes showed it. The page now stays on the record it was opened on.
+- `bc_open_page` with the `bookmark` of a record that is not available on the page (deleted, posted,
+  or left out by the page's own filters) returned success on another record, the next one or the last one, so a following write could change the
+  wrong record. The call now fails with `RECORD_NOT_FOUND` and closes that page.
+  `bc_get_operation` still answers `RECORD_NOT_OPENED` there.
+- `bc_respond_dialog` on a dialog that is no longer open left the session with broken lookups: BC
+  opened them already closed, so `bc_lookup` returned no rows until a new session. The call is now
+  refused with `DIALOG_NOT_OPEN` and nothing is sent, except for `close`, which is harmless.
+- A page close that failed no longer drops the page, or the confirm it raised, from the open forms
+  sent with every request.
+- The indented column of a list ("Description" on the lines of Sales Order 42, "Name" in the Chart
+  of Accounts 16) could not be written: `bc_write_data` returned success with `echoed: false` and
+  BC stored nothing. It could not be filtered either, and rows named it by an internal id such as
+  `1514923321_c11`, so `columns` did not find it. It now works like any other column.
 - An AL error with buttons (an actionable `ErrorInfo`) read as a success in `bc_execute_action`,
   and the dialog it left open ended the session on the next call. BC sends these, and some plain
   errors, without the marker of an ordinary error dialog. They now fail with `BUSINESS_ERROR`.
 - `bc_navigate` returned success for a row whose selection raised an error, and lost the text when
   the page `drill_down` opens failed. Both now fail with `BUSINESS_ERROR` and BC's text.
 - `bc_navigate` `drill_down` failed on a list whose detail page is read-only. It now opens it.
+- `bc_read_data` on a FactBox right after `bc_navigate` selected another row could return the
+  previous record's content, without a warning. BC refills FactBoxes a little after the row change;
+  a read of a FactBox, or of another part such as `lines`, now has BC finish that first. It costs
+  one request per read of a part.
 - `bc_lookup` lost the error of a lookup page that does not open, and the dialog it left open ended
-  the session on the next call. A failed `search` returned unfiltered rows; it is now an error.
+  the session on the next call. A failed `search` returned unfiltered rows, and a
+  lookup BC closed as it opened it an empty list; both are now errors.
 - `bc_close_page` said `closed: true` when the page's `OnQueryClosePage` refused with an error. It
   now says `closed: false`, with the error in `messages`, and the page stays usable.
 - `bc_run_report` and `bc_upload_file` returned success when the report or the upload raised an
@@ -42,11 +121,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read the file.
 - The request page of a processing-only report, left open, ended the session on the next call that
   opened a page.
+- `bc_read_data` on a Copilot prompt dialog returned no fields, only rows without cells, and
+  reported every field name in `columns` as not found. BC adds a version history list to such a
+  dialog, and the dialog was read as that list. It now returns the dialog's fields.
 
 - `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.
   `bc_get_operation` still answers `RECORD_NOT_OPENED` there, now with BC's text.
+- A changed header field could land in a FactBox instead: when a FactBox had a field at the same
+  control path, it took the header's new value, so the open page kept reading the old one (seen on
+  a sales order's "Shipment Date") and the FactBox showed the header's. BC names the form a change
+  belongs to; that now decides.
+- A filter value BC does not know for a Boolean column ("true" where the page shows "Ja") returned
+  unfiltered rows as if it had been applied: BC removes such a filter again without a word. It now
+  fails and lists the accepted values.
+- `bc_open_page` with text that is no bookmark failed with an unspecific `PROTOCOL_ERROR`; it is
+  now refused as an invalid argument that says so.
+- After a lost session the server reconnected to the user's default company, also when
+  `bc_switch_company` had chosen another one, and `SESSION_LOST` did not say so: later writes went
+  to the wrong company. It now switches back. `SESSION_LOST` names the company the session is in,
+  and when switching back failed it is not retryable and page calls are refused with
+  `COMPANY_NOT_RESTORED` until `bc_switch_company` runs. `bc_data_*` and `bc_api_*` keep using the
+  company from before.
+- `bc_write_data`'s `newValue` reported the value you asked for whenever BC sent nothing back, and
+  always on list lines, even when BC kept the old value or stored another one. It is now always
+  the value BC holds after the call.
 
 ## [3.5.2] - 2026-12-19
 

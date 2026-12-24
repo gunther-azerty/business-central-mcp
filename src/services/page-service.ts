@@ -1,14 +1,16 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, type Result } from '../core/result.js';
-import { ProtocolError, PageNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
+import { InputValidationError, ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
-import { awaitsAnswer, collectAnswers, type Answers } from '../protocol/mutation-result.js';
+import { awaitsAnswer, collectAnswers, collectMessages, type Answers } from '../protocol/mutation-result.js';
+import { sameRecord } from '../protocol/record-bookmark.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import type {
   BCEvent, OpenFormInteraction, CloseFormInteraction, InvokeActionInteraction,
 } from '../protocol/types.js';
+import { SystemAction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import type { SectionKind } from '../protocol/section-resolver.js';
 import { ChildFormHydrationStrategy, DEFAULT_AUTO_LOAD_SECTIONS } from './strategies/child-form-hydration.js';
@@ -23,6 +25,9 @@ export interface OpenedPageContext extends PageContext, Answers {}
 // DEFAULT_AUTO_LOAD_SECTIONS now lives with the ChildFormHydrationStrategy;
 // re-exported here for existing importers.
 export { DEFAULT_AUTO_LOAD_SECTIONS };
+
+/** BC's own range for a page id ("Parameter id must be a valid number between 1 and 2147483647"). */
+const isPageIdInRange = (pageId: string): boolean => /^\d+$/.test(pageId) && Number(pageId) >= 1 && Number(pageId) <= 2147483647;
 
 export class PageService {
   private readonly autoLoadSections: readonly SectionKind[];
@@ -62,6 +67,13 @@ export class PageService {
       const m = result.error.message;
       if (m.includes('NavPageBuildErrorException') && /was not found/i.test(m)) {
         return err(new PageNotFoundError(pageId));
+      }
+      // Text that is no bookmark at all (live BC Online 29.x; BC 28 answers with an error dialog,
+      // below). BC wraps every FormActivatorException in this one (decompiled 28.0
+      // NavPropertyBagInvokedActionBase), a page id out of range included, so that is left to BC's
+      // own message, and BC's text is kept here.
+      if (options?.bookmark && isPageIdInRange(pageId) && m.includes('ExtendedUriFormatException')) {
+        return err(new InputValidationError([{ path: 'bookmark', message: `BC could not open page ${pageId} with the bookmark '${options.bookmark}', most likely because it is no bookmark. Take one from a row bc_open_page or bc_read_data returned, or URL-decode the one from a Business Central link. BC says: ${m}` }]));
       }
       return result;
     }
@@ -106,12 +118,33 @@ export class PageService {
     this.repo.create(pageContextId, formId, { isModal });
     this.repo.applyToPage(pageContextId, events);
 
+    // A bookmark of a record that is not there opens the next record, or the last one, with a
+    // message and no error (live BC 29.0). The caller would then write to the wrong record.
+    const landedOn = (): string | undefined => this.repo.get(pageContextId)?.forms.get(formId)?.root.properties.bookmark;
+    const refuseOtherRecord = async (): Promise<RecordNotFoundError | undefined> => {
+      const landed = landedOn();
+      if (!options?.bookmark || landed === undefined || sameRecord(landed, options.bookmark)) return undefined;
+      const closed = await this.closePage(pageContextId, { discardChanges: true });
+      if (isOk(closed)) this.repo.applyEvents(closed.value.events);
+      else this.logger.warn(`Page ${pageId}: closing it on the wrong record failed: ${closed.error.message}`);
+      return new RecordNotFoundError(pageId, options.bookmark, collectMessages(events).map(m => m.text).join('\n') || undefined);
+    };
+    const namedAtOnce = landedOn() !== undefined;
+    const otherRecord = await refuseOtherRecord();
+    if (otherRecord) return err(otherRecord);
+
     // Discover child forms embedded in the root form's control tree (fhc -> lf
     // nodes) and load their lines/factbox data. Shared with the drill-down and
     // action-opened-page paths so those targets get their lines section too.
     // Not while BC waits for an answer: another request would make the modal reconcile close the dialog.
     const beside = events.filter(e => e !== dialogOpened);
     if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
+    // A null Bookmark is left out of the reply and reported later (LogicalFormSerializer,
+    // LogicalFormObserver), so it can come with the parts. Checked again only then.
+    if (!namedAtOnce) {
+      const landedLater = await refuseOtherRecord();
+      if (landedLater) return err(landedLater);
+    }
     const answers = await collectAnswers(this.repo, pageContextId, beside);
 
     const finalState = this.repo.get(pageContextId);
@@ -130,13 +163,30 @@ export class PageService {
     const allEvents: BCEvent[] = [];
     let closeRefused = false;
     let closeError: ProtocolError | undefined;
+    // False when the form is still open as far as we know: it then stays in openFormIds, or
+    // bc_respond_dialog would refuse to answer a dialog BC still shows. FormNotFoundException: BC
+    // already closed the form (InteractionParameterHelper.GetLogicalControl). Any other failure
+    // means the close did not happen: report it, never closed:true.
+    const gone = (result: Result<unknown, ProtocolError>): boolean => {
+      if (isOk(result) || result.error.message.includes('FormNotFoundException')) return true;
+      closeError ??= result.error;
+      return false;
+    };
     try {
+      // BC closes the lookups it hides for reuse with the page (LookupCachePattern), but not one
+      // still on the screen (left open under a dialog), so cancel that one first.
+      for (const { formId, hidden } of this.repo.lookupFormsOf(pageContextId)) {
+        if (hidden) continue;
+        const cancelled = await this.session.invoke(
+          { type: 'InvokeAction', formId, controlPath: 'server:', systemAction: SystemAction.LookupCancel },
+          (event) => event.type === 'InvokeCompleted',
+        );
+        if (isOk(cancelled)) allEvents.push(...cancelled.value);
+      }
       for (const formId of ctx.ownedFormIds) {
         const closeInteraction: CloseFormInteraction = { type: 'CloseForm', formId };
         const result = await this.session.invoke(closeInteraction, (event) => event.type === 'InvokeCompleted');
-        // FormNotFoundException: BC already closed the form (InteractionParameterHelper.GetLogicalControl).
-        // Any other failure means the close did not happen as far as we know: report it, never closed:true.
-        if (!isOk(result) && !result.error.message.includes('FormNotFoundException')) closeError ??= result.error;
+        let closed = gone(result);
         if (isOk(result)) {
           allEvents.push(...result.value);
 
@@ -156,7 +206,8 @@ export class PageService {
                 if (isOk(dismissResult)) {
                   allEvents.push(...dismissResult.value);
                 }
-                this.session.removeOpenForm(event.formId);
+                if (gone(dismissResult)) this.session.removeOpenForm(event.formId);
+                else closed = false; // the dialog still blocks the close
               }
             }
           } else if (result.value.some(e => e.type === 'DialogOpened' && e.formId)) {
@@ -171,7 +222,7 @@ export class PageService {
             break;
           }
         }
-        this.session.removeOpenForm(formId);
+        if (closed) this.session.removeOpenForm(formId);
       }
     } finally {
       // Remove the page context unless a save-changes dialog is now awaiting the
@@ -179,6 +230,7 @@ export class PageService {
       // On a throw, closeRefused stays false so a context dangling on a dead
       // form is still cleaned up (avoids stale-context errors on later calls).
       if (!closeRefused) {
+        for (const { formId } of this.repo.lookupFormsOf(pageContextId)) this.session.removeOpenForm(formId);
         this.repo.remove(pageContextId);
         this.logger.info(`Page closed: ${pageContextId}`);
       } else {

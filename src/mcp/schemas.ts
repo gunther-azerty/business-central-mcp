@@ -21,6 +21,11 @@ export const OpenPageSchema = z.object({
   pageId: NumericId.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
   bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data, or from the bookmark= parameter of a Business Central link (URL-decoded; the session must be in the link\'s company).'),
   tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
+  filters: z.array(z.object({
+    column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "No.").'),
+    value: z.string().min(1).describe('Filter value, as in bc_read_data: "10000", "10000..20000", "*consulting*", ">1000".'),
+  })).min(1).optional().describe('List pages: filter the list before anything is returned, so other rows never appear in the result. Filters on different columns combine with AND; put two conditions on one column in one value ("1002..1005&1003"). If BC does not take a filter, the page is closed and only the error is returned.'),
+  columns: z.array(z.string()).min(1).optional().describe('Return only these columns (list) or fields (card) of the header section. Names it does not have come back in columnsNotFound.'),
   keyBy: keyBySchema,
 });
 
@@ -32,7 +37,7 @@ export const ReadDataSchema = z.object({
   filters: z.array(z.object({
     column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "City", "No.").'),
     value: z.string().describe('Filter value. Supports exact match ("London"), ranges ("10000..20000"), wildcards ("*consulting*"), expressions (">1000").'),
-  })).optional().describe('Server-side filters to apply before reading. Multiple filters combine with AND logic.'),
+  })).optional().describe('Server-side filters to apply before reading. Filters on different columns combine with AND; put two conditions on one column in one value ("1002..1005&1003").'),
   sort: z.object({
     column: z.string().describe('Column name to sort by: its caption, or its design name with keyBy (e.g., "Name", "No."). Must match a repeater column on the section.'),
     direction: z.enum(['asc', 'desc']).describe('"asc" for ascending (A-Z, 0-9), "desc" for descending (Z-A, 9-0).'),
@@ -149,6 +154,15 @@ export const LookupSchema = z.object({
   search: z.string().optional().describe('Optional search string to filter candidates (e.g., "AR" to narrow to codes starting with AR). Applied via BC\'s native search on the lookup list. Omit to return all rows up to maxRows.'),
   maxRows: z.number().int().min(1).max(500).optional().describe('Maximum number of candidate rows to return. Defaults to 50. Max 500. BC may return fewer if the table has fewer records.'),
   keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name, which does not change with the user\'s language. The returned row cells are keyed by column caption either way.'),
+});
+
+export const LookupSelectSchema = z.object({
+  pageContextId: z.string().min(1).describe('Page context ID of the open page that holds the field (from bc_open_page).'),
+  field: z.string().min(1).describe('The lookup field to set: the same name you gave bc_lookup (its caption, or its design name with keyBy).'),
+  bookmark: z.string().min(1).describe('The bookmark of the row to choose, from the rows bc_lookup returned for this field.'),
+  search: z.string().optional().describe('The search you gave bc_lookup when it returned this row. BC loads only part of a lookup, so a row found by a search is chosen with the same search; without it only the rows of the unfiltered lookup can be chosen.'),
+  expectedStateVersion: z.number().optional().describe('Opt-in staleness guard. Pass the stateVersion from a prior bc_read_data or bc_open_page response. If the page state has changed since that read, the call is rejected with code STALE_CONTEXT before touching BC. Omit to skip the check.'),
+  keyBy: keyBySchema.describe('Name space of field: "caption" (default) or "designName", the AL control name. The chosen row\'s cells are keyed by column caption either way.'),
 });
 
 export const QuerySchema = z.object({
@@ -356,8 +370,10 @@ const FieldMessage = z.strictObject({
 });
 const WriteResult = z.strictObject({
   fieldName: z.string(),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unchanged', 'unconfirmed', 'awaitingDialog', 'notSaved', 'notSent']),
   success: z.boolean(),
   newValue: z.string().optional(),
+  previousValue: z.string().optional(),
   echoed: z.boolean().optional(),
   error: z.string().optional(),
   warning: z.string().optional(),
@@ -371,6 +387,8 @@ export const OpenPageOutputSchema = z.object({
   caption: z.string(),
   isModal: z.boolean(),
   sections: z.array(Section),
+  otherSections: z.array(z.strictObject({ sectionId: z.string().optional(), kind: z.string() })).optional(),
+  columnsNotFound: z.array(z.string()).optional(),
   stateVersion: z.number(),
   dialogsOpened: z.array(OpenedDialog),
   messages: z.array(ShownMessage),
@@ -520,6 +538,24 @@ export const LookupOutputSchema = z.object({
   returned: z.number(),
   truncated: z.boolean(),
   messages: z.array(ShownMessage).optional(),
+});
+
+export const LookupSelectOutputSchema = z.object({
+  field: z.string(),
+  status: z.enum(['confirmed', 'adjusted', 'reverted', 'unconfirmed', 'awaitingDialog', 'notSaved']),
+  success: z.boolean(),
+  newValue: z.string().optional(),
+  previousValue: z.string().optional(),
+  echoed: z.boolean(),
+  warning: z.string().optional(),
+  selected: SectionRow,
+  lookupOpen: z.object({ pageContextId: z.string(), formId: z.string() }).optional(),
+  changedSections: z.array(z.string()),
+  dialogsOpened: z.array(OpenedDialog),
+  requiresDialogResponse: z.boolean(),
+  validationWarnings: z.array(FieldMessage),
+  messages: z.array(ShownMessage),
+  replaySafe: z.literal(false),
 });
 
 export const QueryOutputSchema = z.object({

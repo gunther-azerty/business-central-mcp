@@ -141,7 +141,12 @@ export class FormProjection {
   private applyPropertyChanged(form: FormState, event: PropertyChangedEvent): FormState {
     const changes = event.changes as Record<string, unknown>;
 
-    if (isHostedPartChange(event)) return form;
+    // A part's own form-level change: never the host's state, and of the part's only its record.
+    if (isHostedPartChange(event)) {
+      if (event.refFormId !== form.formId || typeof changes.Bookmark !== 'string') return form;
+      const root = applyPropertyChange(form.root, 'server:', { bookmark: changes.Bookmark });
+      return root === form.root ? form : { ...form, root };
+    }
 
     // The current-row control `{repeater}/cr` has no node of its own. BC names the current row
     // in the top-level `Bookmark` of each of its changes (RepeaterRowControlObserver
@@ -192,14 +197,14 @@ export class FormProjection {
 
     // Field actions (AssistEditAction / DrillDownAction / LookupAction): BC re-publishes an
     // action object when its Enabled changes (EditLogicalControlObserver). A current-row
-    // cell (`{repeater}/cr/c[N]`) has no node of its own: its actions are its column's
-    // (`co[N]`, built from the same cell template). Only the actions go there: the cell's
+    // cell (`{repeater}/cr/c[N]`, `cr/c[N]/c[M]` in a tree column) has no node of its own: its
+    // actions are its column's (`co[N]`, `co[N]/c[M]`, built from the same cell template). Only the actions go there: the cell's
     // value and Editable belong to the one current row, not to the column.
     const { actions: actionChange, mentioned } = readFieldActions(changes);
     let root = form.root;
     if (mentioned) {
-      const cell = /^(.*)\/cr\/c\[(\d+)\]$/.exec(event.controlPath);
-      const target = cell ? `${cell[1]}/co[${cell[2]}]` : event.controlPath;
+      const cell = /^(.*)\/cr\/c(\[\d+\](?:\/c\[\d+\])?)$/.exec(event.controlPath);
+      const target = cell ? `${cell[1]}/co${cell[2]}` : event.controlPath;
       const node = buildPathIndex(root).get(target);
       if (node) {
         const merged = mergeFieldActions(node.properties.fieldActions, actionChange);
