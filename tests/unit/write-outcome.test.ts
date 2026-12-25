@@ -21,6 +21,15 @@ describe('classifyWrite', () => {
     expect(classifyWrite('ABC', { stringValue: '' }, { stringValue: 'ABC' }, text)).toEqual({ status: 'confirmed', newValue: 'ABC', previousValue: '' });
   });
 
+  it('an empty date reads as empty, not as the DateTime.MinValue BC holds for it', () => {
+    for (const objectValue of ['/Date(-62135596800000)/', '0001-01-01T00:00:00+00:00']) {
+      const empty = { objectValue };
+      expect(classifyWrite('3/30/2026', empty, { stringValue: '3/30/2026' }, { type: 'dtc' })).toEqual({ status: 'confirmed', newValue: '3/30/2026', previousValue: '' });
+      // The year 1 is no 2001 already held.
+      expect(classifyWrite('01/01/01', empty, undefined, { type: 'dtc' })).toMatchObject({ status: 'unconfirmed', newValue: '' });
+    }
+  });
+
   it('reverted: BC echoed the previous value (OnValidate put it back), not a success', () => {
     const o = classifyWrite('E002', { stringValue: 'E001' }, { stringValue: 'E001' }, text);
     expect(o).toMatchObject({ status: 'reverted', newValue: 'E001', previousValue: 'E001' });
@@ -103,6 +112,9 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['decimal with group and decimals (da)', '1234.5', { stringValue: '1.234,50' }, { type: 'dc' }],
     ['decimal written with a comma, typed value', '12,5', { stringValue: '12.50', objectValue: 12.5 }, { type: 'dc' }],
     ['integer with thousands, typed value', '130450', { stringValue: '130,450', objectValue: 130450 }, { type: 'i32c' }],
+    ['BigInteger with thousands', '9007199254740993', { stringValue: '9,007,199,254,740,993' }, { type: 'i64c' }],
+    ['negative BigInteger', '-9007199254740993', { stringValue: '-9007199254740993', objectValue: -9007199254740992 }, { type: 'i64c' }],
+    ['byte', '7', { stringValue: '7', objectValue: 7 }, { type: 'byc' }],
     ['emptied number holds 0', '', { stringValue: '0.00', objectValue: 0 }, { type: 'dc' }],
     ['ambiguous display settled by a /Date(ms)/ value (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
     ['a plain number that is one reading of an ambiguous display', '130450', { stringValue: '130,450' }, { type: 'i32c' }],
@@ -126,6 +138,9 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['date written to a datetime field', '2026-01-15', { stringValue: '1/15/2026 12:00 AM' }, { type: 'dtc' }],
     ['time only', '9:05', { stringValue: '09:05:00' }, { type: 'dtc' }],
     ['BC shows a 2-digit year', '2026-01-31', { stringValue: '31-01-26' }, { type: 'dtc' }],
+    ['ambiguous display settled by an ISO instant (CET midnight)', '2026-02-01', { stringValue: '01-02-2026', objectValue: '2026-01-31T23:00:00+00:00' }, { type: 'dtc' }],
+    ['a plain display wins over the UTC day of an ISO instant', '2026-03-30', { stringValue: '3/30/2026', objectValue: '2026-03-29T22:00:00+00:00' }, { type: 'dtc' }],
+    ['a local time of day beside a UTC ISO instant', '2026-03-30 13:45', { stringValue: '3/30/2026 1:45 PM', objectValue: '2026-03-30T11:45:00+00:00' }, { type: 'dtc' }],
     ['ambiguous 2-digit display settled by /Date(ms)/', '2026-02-01', { stringValue: '01-02-26', objectValue: `/Date(${Date.UTC(2026, 0, 31, 23)})/` }, { type: 'dtc' }],
     ['an evening time in a UTC-minus zone', '2026-02-01 20:00', { stringValue: '01-02-2026 20:00', objectValue: `/Date(${Date.UTC(2026, 1, 2, 1)})/` }, { type: 'dtc' }],
   ] as const)('%s', (_label, requested, held, control) => {
@@ -149,6 +164,9 @@ describe('sameValue: formatting BC adds is not a mismatch', () => {
     ['"1,000" read two ways, BC (en) took 1000', '1,000', { stringValue: '1,000.00', objectValue: 1000 }, { type: 'dc' }],
     ['an ambiguous display without a typed value', '2026-02-01', { stringValue: '02-01-2026' }, { type: 'dtc' }],
     ['an ambiguous request', '01/02/2026', { stringValue: '01-02-2026', objectValue: '2026-02-01T00:00:00Z' }, { type: 'dtc' }],
+    ['the next integer', '2000000001', { stringValue: '2000000002', objectValue: 2000000002 }, { type: 'i32c' }],
+    ['the next BigInteger', '1234567890123', { stringValue: '1234567890124', objectValue: 1234567890124 }, { type: 'i64c' }],
+    ['the next BigInteger past what a JS number holds', '9007199254740992', { stringValue: '9,007,199,254,740,993' }, { type: 'i64c' }],
     ['a number that is no reading of the display', '13045', { stringValue: '130,450' }, { type: 'i32c' }],
     ['an unknown control type compares text only', '5', { stringValue: '5.00' }, {}],
   ] as const)('not the same: %s', (_label, requested, held, control) => {

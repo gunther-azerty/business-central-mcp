@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-25
+
+### Added
+
+- `BC_AUTH=microsoft` (BC Online, opt-in, needs `BC_CLIENT_ID`): the UI tools sign in on
+  Microsoft's own sign-in page in the default browser (authorization code + PKCE, loopback
+  redirect) instead of the local password window. The token opens the web-client session through
+  the cluster's `AUTHENTICATETOKEN`, is cached and refreshed silently, and also serves `bc_query`
+  and BC's MCP tools, so one sign-in covers everything. It relies on undocumented endpoints, and
+  features where BC itself calls other Microsoft services as the user may not work; see
+  `docs/saas.md`. Not tested yet: a session kept in use while its token runs out.
+- `bc_read_data { section, forRows }` reads a FactBox, or another part of a page with a list, for
+  up to 25 rows of that list in one call, with one entry in `results` per row (#122). It replaces a
+  `bc_navigate` select and a read per row. The page's current row moves and stays on the last row
+  read. A bookmark the list has not loaded is refused before anything is sent; a dialog or an error
+  stops the call, and `stopped` names the row next to the rows read so far.
+- AL notifications (the bar on top of a page, e.g. the credit limit or overdue balance warning) are
+  reported in `messages` with type `Notification`, by every tool that returns `messages`. They
+  were dropped without a hint. When one has buttons, `actions` lists them, and `bc_execute_action`
+  on the page presses one by its caption.
+
+### Fixed
+
+- Duration, BigInteger, GUID, Char and Byte fields on a card were left out of the result, e.g. "Job
+  Timeout" on Job Queue Entry Card 673, and `bc_write_data` did not find them. They are fields like
+  any other now, with the new types `duration` and `guid` (BigInteger and Byte are `integer`, Char `text`).
+- `bc_write_data` could report `confirmed` for a large integer when BC held a neighbouring value
+  (2000000001 and 2000000002). Integers are compared exactly now.
+- An empty date, time or datetime in a list cell or lookup row came back as BC's raw value,
+  `0001-01-01T00:00:00+00:00` or `/Date(-62135596800000)/`. It is `null` now, like every other
+  empty cell, and a new line whose only values are empty dates counts as empty (`newRowBookmark`). `previousValue` of
+  `bc_write_data` had the same raw value.
+- A list kept its old rows after an action on another page or dialog, or after closing a card, even
+  when BC refreshed it: `bc_execute_action` on a dialog's or card's `pageContextId` and
+  `bc_close_page` dropped the changes BC sent for the other open pages. They are applied now, and
+  that page's `stateVersion` goes up. `bc_close_page` lists other pages and dialogs that
+  closed in the same call in the new `closedPages`, like `bc_respond_dialog`.
+- A FactBox stayed on the previous record when another call (`bc_run_report`, `bc_open_page`,
+  `bc_search_pages`, `bc_close_page` of another page) came right after the row change: BC sent the
+  new content with that call, and it was dropped. It now reaches the page it belongs to.
+- The REST hint for `COMPANY_NOT_RESTORED` names the ways out, since REST cannot switch company:
+  the MCP tool on the same server, or a restart.
+
+## [3.6.0] - 2026-12-24
+
 ### Added
 
 - `bc_lookup_select` sets a lookup field by choosing one of the rows `bc_lookup` returned (by its
@@ -124,7 +169,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bc_read_data` on a Copilot prompt dialog returned no fields, only rows without cells, and
   reported every field name in `columns` as not found. BC adds a version history list to such a
   dialog, and the dialog was read as that list. It now returns the dialog's fields.
-
 - `bc_open_page` on a page whose `OnOpenPage` raises an error returned success with an empty modal
   page, and the error text was lost (#105). The same happened for a `bookmark` BC cannot open. The
   call now fails with `BUSINESS_ERROR` and BC's text, and the error dialog is closed.

@@ -38,6 +38,7 @@ function makeMockOps(): Operations {
   return {
     openPage: makeOp() as never,
     readData: makeOp() as never,
+    readForRows: makeOp() as never,
     writeData: makeOp() as never,
     executeAction: makeOp() as never,
     closePage: makeOp() as never,
@@ -440,7 +441,7 @@ describe('beforeOp hook (SessionManager.requireCompany)', () => {
 
     expect(ops.writeData.execute).not.toHaveBeenCalled();
     expect(statusCode(res)).toBe(400);
-    expect(bodyJson(res)).toMatchObject({ code: 'COMPANY_NOT_RESTORED', company: 'B', previousCompany: 'A', hint: expect.stringContaining('bc_switch_company') });
+    expect(bodyJson(res)).toMatchObject({ code: 'COMPANY_NOT_RESTORED', company: 'B', previousCompany: 'A', hint: expect.stringMatching(/^REST has no route.*bc_switch_company.*restart/) });
     expect(bodyJson(res)).not.toHaveProperty('replaySafe');
   });
 });

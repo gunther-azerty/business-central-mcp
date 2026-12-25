@@ -24,6 +24,7 @@ import { NavigationService } from './services/navigation-service.js';
 import { SearchService } from './services/search-service.js';
 import { OpenPageOperation } from './operations/open-page.js';
 import { ReadDataOperation } from './operations/read-data.js';
+import { ReadForRowsOperation } from './operations/read-for-rows.js';
 import { WriteDataOperation } from './operations/write-data.js';
 import { ExecuteActionOperation } from './operations/execute-action.js';
 import { ClosePageOperation } from './operations/close-page.js';
@@ -139,7 +140,7 @@ async function main() {
     const filterService = new FilterService(s, pageContextRepo, logger);
     const sortService = new SortService(s, pageContextRepo, logger);
     const navigationService = new NavigationService(s, pageContextRepo, logger);
-    const searchService = new SearchService(s, logger);
+    const searchService = new SearchService(s, pageContextRepo, logger);
     const lookupService = new LookupService(s, pageContextRepo, logger);
     const httpClient = connectionFactory.createHttpClient();
     // Same-origin download guard must use the session's HTTP base (the tab
@@ -152,6 +153,7 @@ async function main() {
     const operations: Operations = {
       openPage: new OpenPageOperation(pageService, { readData, filters: filterService, logger }),
       readData,
+      readForRows: new ReadForRowsOperation(readData, navigationService, s, pageContextRepo),
       writeData: new WriteDataOperation(dataService, pageContextRepo),
       executeAction: new ExecuteActionOperation(actionService, pageContextRepo, navigationService, downloadService, config.bc.maxSelection),
       closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),

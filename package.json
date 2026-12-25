@@ -1,6 +1,6 @@
 {
   "name": "business-central-mcp",
-  "version": "3.5.2",
+  "version": "3.7.0",
   "description": "MCP server for Microsoft Dynamics 365 Business Central -- speaks BC's native WebSocket protocol directly",
   "main": "dist/server.js",
   "type": "module",
@@ -30,7 +30,8 @@
     "validate:dxt": "tsx scripts/build-dxt.ts --validate-only",
     "build:dxt": "tsx scripts/build-dxt.ts",
     "smoke:prod": "node scripts/smoke-prod-install.mjs",
-    "verify-pr": "tsx scripts/verify-pr.ts"
+    "verify-pr": "tsx scripts/verify-pr.ts",
+    "coverage": "tsx scripts/coverage.ts"
   },
   "keywords": [
     "mcp",
